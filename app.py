@@ -96,28 +96,23 @@ def init_db():
         FOREIGN KEY(user_id) REFERENCES users(id)
     )""")
 
-    # --- TABEL BENDAHARA ORGANISASI ---
-    conn.execute("""CREATE TABLE IF NOT EXISTS org_cash (
+    # --- TABEL BARU UNTUK FITUR BISNIS ---
+    conn.execute("""CREATE TABLE IF NOT EXISTS business_profiles (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
-        type TEXT NOT NULL,
+        user_id INTEGER UNIQUE NOT NULL,
+        business_name TEXT NOT NULL DEFAULT 'Usaha Saya',
+        initial_capital REAL NOT NULL DEFAULT 0,
+        FOREIGN KEY(user_id) REFERENCES users(id)
+    )""")
+    conn.execute("""CREATE TABLE IF NOT EXISTS business_transactions (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_id INTEGER NOT NULL,
+        kind TEXT NOT NULL,
         amount REAL NOT NULL,
+        employee_name TEXT,
         description TEXT,
         entry_date TEXT NOT NULL,
-        recorded_by TEXT
-    )""")
-    conn.execute("""CREATE TABLE IF NOT EXISTS kas_members (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        name TEXT NOT NULL,
-        position TEXT NOT NULL,
-        amount REAL NOT NULL,
-        entry_date TEXT NOT NULL
-    )""")
-    conn.execute("""CREATE TABLE IF NOT EXISTS students (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        name TEXT NOT NULL,
-        batch_year TEXT NOT NULL,
-        position TEXT NOT NULL,
-        campus TEXT NOT NULL
+        FOREIGN KEY(user_id) REFERENCES users(id)
     )""")
 
     # Migrasi kolom otomatis untuk database lama
@@ -167,18 +162,6 @@ def admin_required(fn):
             return redirect(url_for("login"))
         if user["role"] != "admin":
             flash("Halaman ini khusus admin.")
-            return redirect(url_for("dashboard"))
-        return fn(*args, **kwargs)
-    return wrapper
-
-def bendahara_required(fn):
-    @wraps(fn)
-    def wrapper(*args, **kwargs):
-        user = current_user()
-        if not user:
-            return redirect(url_for("login"))
-        if user["role"] not in ["admin", "bendahara"]:
-            flash("Halaman ini khusus Admin dan Bendahara.")
             return redirect(url_for("dashboard"))
         return fn(*args, **kwargs)
     return wrapper
@@ -268,7 +251,7 @@ main {
 }
 
 .menu-dropdown {
-    display: none; position: absolute; top: 60px; right: 5%;
+    display: none; position: absolute; top: 60px; left: 5%;
     background: #11182b; border: 1px solid var(--line); border-radius: 10px;
     padding: 10px; z-index: 999; box-shadow: 0 10px 30px rgba(0,0,0,0.9); min-width: 220px;
 }
@@ -280,7 +263,8 @@ main {
     75% { box-shadow: 0 0 10px #ffeb3b, inset 0 0 5px #ffeb3b; border-color: #ffeb3b; }
 }
 
-.header-left { display: flex; align-items: center; gap: 10px; }
+.header-left { display: flex; align-items: center; gap: 12px; }
+.header-right { display: flex; align-items: center; gap: 10px; }
 .logo{font-weight:800;letter-spacing:2px;color:var(--cyan);text-shadow:0 0 12px #42e8ff66}
 .hamburger{cursor:pointer;font-size:24px;color:var(--cyan);user-select:none}
 .menu-dropdown a{display:block;padding:10px;color:var(--text);text-decoration:none;border-radius:8px}
@@ -344,34 +328,33 @@ footer{text-align:center;color:var(--muted);padding:30px; position: relative; z-
 
 <header>
   <div class="header-left">
-      <div class="logo">👑 ALZZZ WEB</div>
+      {% if user %}
+      <div class="hamburger" onclick="var m = document.getElementById('myMenu'); m.style.display = (m.style.display === 'block') ? 'none' : 'block';">☰</div>
+      <div id="myMenu" class="menu-dropdown">
+          <a href="{{url_for('dashboard')}}">Dashboard Pribadi</a>
+          <a href="{{url_for('profile')}}">Profil</a>
+          <a href="{{url_for('transactions')}}">Keuangan Pribadi</a>
+          <a href="{{url_for('journal_page')}}">Jurnal Trading</a>
+          <a href="{{url_for('evaluation_page')}}">Evaluasi & Motivasi</a>
+          <a href="{{url_for('bisnis_dashboard')}}" style="color:#00ff88; font-weight:bold;">💼 Bisnis & Usaha</a>
+
+          {% if user.role=='admin' %}
+          <a href="{{url_for('admin_page')}}">Admin Panel</a>
+          {% endif %}
+
+          <a href="{{url_for('logout')}}" style="color:var(--pink);">Keluar</a>
+      </div>
+      {% else %}
+      <a href="{{url_for('login')}}" style="color:var(--cyan);text-decoration:none;">Login</a>
+      {% endif %}
+  </div>
+
+  <div class="header-right">
       {% if user %}
       <button class="music-btn" onclick="togglePlay()" id="playBtn">🎵 Play DJ</button>
       {% endif %}
+      <div class="logo">🤑 ALZZZ WEB</div>
   </div>
-  
-  {% if user %}
-  <div class="hamburger" onclick="var m = document.getElementById('myMenu'); m.style.display = (m.style.display === 'block') ? 'none' : 'block';">☰</div>
-  <div id="myMenu" class="menu-dropdown">
-      <a href="{{url_for('dashboard')}}">Dashboard Pribadi</a>
-      <a href="{{url_for('profile')}}">Profil</a>
-      <a href="{{url_for('transactions')}}">Keuangan Pribadi</a>
-      <a href="{{url_for('journal_page')}}">Jurnal Trading</a>
-      <a href="{{url_for('evaluation_page')}}">Evaluasi & Motivasi</a>
-      
-      {% if user.role in ['admin', 'bendahara'] %}
-      <a href="{{url_for('bendahara_dashboard')}}" style="color:var(--cyan); font-weight:bold;">🏦 Bendahara Organisasi</a>
-      {% endif %}
-      
-      {% if user.role=='admin' %}
-      <a href="{{url_for('admin_page')}}">Admin Panel</a>
-      {% endif %}
-      
-      <a href="{{url_for('logout')}}" style="color:var(--pink);">Keluar</a>
-  </div>
-  {% else %}
-  <a href="{{url_for('login')}}" style="color:var(--cyan);text-decoration:none;">Login</a>
-  {% endif %}
 </header>
 
 <main{% if is_auth %} class="auth-main"{% endif %}>{% for m in get_flashed_messages() %}<div class="msg">{{m}}</div>{% endfor %}{{ body|safe }}</main>
@@ -518,7 +501,7 @@ def logout():
     session.clear()
     return redirect(url_for("login"))
 
-# ================= RESET SALDO (UNTUK SEMUA MEMBER) =================
+# ================= RESET SALDO PRIBADI (UNTUK SEMUA MEMBER) =================
 @app.route("/reset-balance", methods=["POST"])
 @login_required
 def reset_balance():
@@ -669,7 +652,6 @@ def transactions():
 
     rows = ""
     for t in txs:
-        # Kompatibilitas data lama jika kolom evaluation belum terisi
         desc_display = t['description'] or "-"
         eval_display = t['evaluation']
         if not eval_display and " | " in desc_display:
@@ -933,210 +915,218 @@ def export_journal():
     filename = f"Jurnal_Trading_{selected_month}.csv"
     return Response(si.getvalue(), mimetype="text/csv", headers={"Content-Disposition": f"attachment;filename={filename}"})
 
-@app.route('/export/kas_members')
-@bendahara_required
-def export_kas_members():
-    si = io.StringIO()
-    cw = csv.writer(si)
-    cw.writerow(['Tanggal', 'Nama', 'Jabatan', 'Nominal Iuran'])
-    kas = db().execute("SELECT * FROM kas_members ORDER BY id ASC").fetchall()
-    for k in kas:
-        cw.writerow([k['entry_date'], k['name'], k['position'], k['amount']])
-    return Response(si.getvalue(), mimetype="text/csv", headers={"Content-Disposition": "attachment;filename=Database_Iuran_Kas_Pengurus.csv"})
-
-@app.route('/export/org_cash')
-@bendahara_required
-def export_org_cash():
-    si = io.StringIO()
-    cw = csv.writer(si)
-    cw.writerow(['Tanggal', 'Jenis Kas', 'Nominal', 'Keterangan', 'Dicatat Oleh'])
-    cash = db().execute("SELECT * FROM org_cash ORDER BY id ASC").fetchall()
-    for c in cash:
-        cw.writerow([c['entry_date'], c['type'], c['amount'], c['description'], c['recorded_by']])
-    return Response(si.getvalue(), mimetype="text/csv", headers={"Content-Disposition": "attachment;filename=Database_Kas_Organisasi.csv"})
-
-@app.route('/export/students')
-@bendahara_required
-def export_students():
-    si = io.StringIO()
-    cw = csv.writer(si)
-    cw.writerow(['Nama', 'Angkatan', 'Jabatan Organisasi', 'Asal Kampus'])
-    students = db().execute("SELECT * FROM students ORDER BY batch_year ASC, name ASC").fetchall()
-    for s in students:
-        cw.writerow([s['name'], s['batch_year'], s['position'], s['campus']])
-    return Response(si.getvalue(), mimetype="text/csv", headers={"Content-Disposition": "attachment;filename=Rekap_Mahasiswa_Per_Angkatan.csv"})
-
-# ================= BENDAHARA DASHBOARD =================
-@app.route("/bendahara", methods=["GET", "POST"])
-@bendahara_required
-def bendahara_dashboard():
+@app.route('/export/bisnis')
+@login_required
+def export_bisnis():
     user = current_user()
+    profile_biz = db().execute("SELECT * FROM business_profiles WHERE user_id=?", (user["id"],)).fetchone()
+    biz_name = profile_biz["business_name"] if profile_biz else "Usaha_Saya"
+    safe_biz = secure_filename(biz_name) or "Usaha"
+
+    si = io.StringIO()
+    cw = csv.writer(si)
+    cw.writerow(['Tanggal', 'Jenis Transaksi', 'Nominal', 'Nama Karyawan (Opsional)', 'Keterangan'])
+    rows = db().execute("SELECT * FROM business_transactions WHERE user_id=? ORDER BY id ASC", (user["id"],)).fetchall()
+    for r in rows:
+        cw.writerow([r['entry_date'], r['kind'], r['amount'], r['employee_name'] or '-', r['description'] or '-'])
+
+    return Response(si.getvalue(), mimetype="text/csv", headers={"Content-Disposition": f"attachment;filename=Laporan_Bisnis_{safe_biz}.csv"})
+
+# ================= FITUR BISNIS (UNTUK SEMUA MEMBER) =================
+@app.route("/bisnis", methods=["GET", "POST"])
+@login_required
+def bisnis_dashboard():
+    user = current_user()
+
+    # Pastikan profil bisnis user ada
+    biz = db().execute("SELECT * FROM business_profiles WHERE user_id=?", (user["id"],)).fetchone()
+    if not biz:
+        db().execute("INSERT INTO business_profiles (user_id, business_name, initial_capital) VALUES (?, ?, ?)",
+                     (user["id"], "Usaha Saya", 0))
+        db().commit()
+        biz = db().execute("SELECT * FROM business_profiles WHERE user_id=?", (user["id"],)).fetchone()
 
     if request.method == "POST":
         action = request.form.get("action")
 
-        if action == "tambah_kas_member":
-            name = request.form.get("name")
-            position = request.form.get("position")
-            amount = request.form.get("amount")
-            db().execute("INSERT INTO kas_members (name, position, amount, entry_date) VALUES (?, ?, ?, ?)",
-                         (name, position, amount, date.today().isoformat()))
+        # Update Nama Usaha & Modal Awal
+        if action == "update_profil_bisnis":
+            business_name = request.form.get("business_name", "").strip() or "Usaha Saya"
+            initial_capital = float(request.form.get("initial_capital") or 0)
+            db().execute("UPDATE business_profiles SET business_name=?, initial_capital=? WHERE user_id=?",
+                         (business_name, initial_capital, user["id"]))
             db().commit()
-            flash("Iuran Kas Pengurus berhasil ditambahkan!")
+            flash("Profil & Modal Usaha berhasil disimpan!")
 
-        elif action == "tambah_org_cash":
-            type_cash = request.form.get("type_cash")
-            amount = request.form.get("amount")
-            description = request.form.get("description")
-            db().execute("INSERT INTO org_cash (type, amount, description, entry_date, recorded_by) VALUES (?, ?, ?, ?, ?)",
-                         (type_cash, amount, description, date.today().isoformat(), user["display_name"]))
+        # Tambah Transaksi Bisnis (Pemasukan / Pengeluaran / Gaji Karyawan Opsional)
+        elif action == "tambah_transaksi_bisnis":
+            kind = request.form.get("kind")
+            amount = float(request.form.get("amount") or 0)
+            employee_name = request.form.get("employee_name", "").strip()
+            description = request.form.get("description", "").strip()
+
+            if kind != "Gaji Karyawan":
+                employee_name = ""
+
+            db().execute(
+                "INSERT INTO business_transactions (user_id, kind, amount, employee_name, description, entry_date) VALUES (?, ?, ?, ?, ?, ?)",
+                (user["id"], kind, amount, employee_name, description, date.today().isoformat())
+            )
             db().commit()
-            flash("Data Kas Organisasi berhasil ditambahkan!")
+            flash(f"Transaksi bisnis ({kind}) berhasil dicatat!")
 
-        elif action == "tambah_student":
-            name = request.form.get("name")
-            batch_year = request.form.get("batch_year")
-            position = request.form.get("position")
-            campus = request.form.get("campus")
-            db().execute("INSERT INTO students (name, batch_year, position, campus) VALUES (?, ?, ?, ?)",
-                         (name, batch_year, position, campus))
+        # Reset Kas & Riwayat Bisnis
+        elif action == "reset_bisnis":
+            db().execute("DELETE FROM business_transactions WHERE user_id=?", (user["id"],))
+            db().execute("UPDATE business_profiles SET initial_capital=0 WHERE user_id=?", (user["id"],))
             db().commit()
-            flash("Data Mahasiswa berhasil ditambahkan ke Rekap!")
+            flash("✅ Kas dan riwayat transaksi bisnis berhasil di-reset ke Rp 0!")
 
-        return redirect(url_for("bendahara_dashboard"))
+        return redirect(url_for("bisnis_dashboard"))
 
-    total_kas = db().execute("SELECT COALESCE(SUM(amount), 0) FROM kas_members").fetchone()[0]
-    total_sponsor = db().execute("SELECT COALESCE(SUM(amount), 0) FROM org_cash WHERE type='Sponsorship'").fetchone()[0]
-    total_kegiatan = db().execute("SELECT COALESCE(SUM(amount), 0) FROM org_cash WHERE type='Iuran Kegiatan'").fetchone()[0]
-    total_pengeluaran = db().execute("SELECT COALESCE(SUM(amount), 0) FROM org_cash WHERE type='Pengeluaran'").fetchone()[0]
-    total_pemasukan_lain = db().execute("SELECT COALESCE(SUM(amount), 0) FROM org_cash WHERE type='Pemasukan Lain'").fetchone()[0]
+    # Hitung Keuangan Bisnis
+    modal_usaha = float(biz["initial_capital"] or 0)
+    total_pemasukan = db().execute(
+        "SELECT COALESCE(SUM(amount), 0) FROM business_transactions WHERE user_id=? AND kind='Pemasukan'",
+        (user["id"],)
+    ).fetchone()[0]
+    total_pengeluaran_umum = db().execute(
+        "SELECT COALESCE(SUM(amount), 0) FROM business_transactions WHERE user_id=? AND kind='Pengeluaran'",
+        (user["id"],)
+    ).fetchone()[0]
+    total_gaji_karyawan = db().execute(
+        "SELECT COALESCE(SUM(amount), 0) FROM business_transactions WHERE user_id=? AND kind='Gaji Karyawan'",
+        (user["id"],)
+    ).fetchone()[0]
 
-    saldo_kas_organisasi = total_kas + total_sponsor + total_kegiatan + total_pemasukan_lain - total_pengeluaran
+    total_seluruh_pengeluaran = total_pengeluaran_umum + total_gaji_karyawan
+    sisa_uang = modal_usaha + total_pemasukan - total_seluruh_pengeluaran
 
-    kas_members = db().execute("SELECT * FROM kas_members ORDER BY id DESC LIMIT 10").fetchall()
-    org_cash = db().execute("SELECT * FROM org_cash ORDER BY id DESC LIMIT 10").fetchall()
-    students = db().execute("SELECT * FROM students ORDER BY batch_year ASC, name ASC").fetchall()
+    tx_bisnis = db().execute(
+        "SELECT * FROM business_transactions WHERE user_id=? ORDER BY id DESC",
+        (user["id"],)
+    ).fetchall()
 
-    rows_kas = "".join([f"<tr><td>{k['entry_date']}</td><td>{k['name']}</td><td>{k['position']}</td><td>Rp {k['amount']:,.0f}</td></tr>" for k in kas_members])
-    rows_cash = "".join([f"<tr><td>{c['entry_date']}</td><td>{c['type']}</td><td>Rp {c['amount']:,.0f}</td><td>{c['description']}</td><td>{c['recorded_by']}</td></tr>" for c in org_cash])
-    rows_students = "".join([f"<tr><td>{s['name']}</td><td>{s['batch_year']}</td><td>{s['position']}</td><td>{s['campus']}</td></tr>" for s in students])
+    rows_bisnis = ""
+    for b in tx_bisnis:
+        if b["kind"] == "Pemasukan":
+            badge_color = "#00ff88"
+        elif b["kind"] == "Gaji Karyawan":
+            badge_color = "#ffeb3b"
+        else:
+            badge_color = "#ff4f4f"
+
+        karyawan_txt = b["employee_name"] if b["employee_name"] else "-"
+        rows_bisnis += f"""<tr>
+            <td style="white-space:nowrap;">{b['entry_date']}</td>
+            <td style="color:{badge_color}; font-weight:bold; white-space:nowrap;">{b['kind']}</td>
+            <td style="white-space:nowrap;">Rp {b['amount']:,.0f}</td>
+            <td style="white-space:nowrap;">{karyawan_txt}</td>
+            <td>{b['description'] or '-'}</td>
+        </tr>"""
 
     body = f"""
-    <h1>🏦 Dashboard Bendahara Organisasi</h1>
-    <p class="muted" style="margin-bottom: 20px;">Selamat bertugas, <strong>{user['display_name']}</strong>!</p>
+    <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:10px;">
+        <div>
+            <h1 style="margin-bottom:4px;">💼 Manajemen Bisnis: <span style="color:#00ff88;">{biz['business_name']}</span></h1>
+            <p class="muted" style="margin:0;">Kelola modal, pemasukan, pengeluaran, gaji karyawan (opsional), dan sisa uang usaha.</p>
+        </div>
+        <form method="post" style="width:auto; margin:0;" onsubmit="return confirm('Reset modal dan seluruh riwayat transaksi bisnis menjadi Rp 0?')">
+            <input type="hidden" name="action" value="reset_bisnis">
+            <button type="submit" class="btn-reset">🔄 Reset Kas Bisnis</button>
+        </form>
+    </div>
 
+    <!-- RINGKASAN KEUANGAN BISNIS -->
     <div class="grid">
         <div class="stat">
-            <small>Saldo Kas Organisasi (Bersih)</small>
-            <strong style="color: var(--cyan); font-size: 26px;">Rp {saldo_kas_organisasi:,.0f}</strong>
+            <small>Sisa Uang (Kas Usaha)</small>
+            <strong style="color: var(--cyan); font-size: 25px;">Rp {sisa_uang:,.0f}</strong>
         </div>
         <div class="stat">
-            <small>Sponsorship Masuk</small>
-            <strong style="color: #00ff88;">Rp {total_sponsor:,.0f}</strong>
+            <small>Modal Usaha</small>
+            <strong style="color: #ffeb3b;">Rp {modal_usaha:,.0f}</strong>
         </div>
         <div class="stat">
-            <small>Iuran Kegiatan</small>
-            <strong style="color: #00ff88;">Rp {total_kegiatan:,.0f}</strong>
+            <small>Total Pemasukan</small>
+            <strong style="color: #00ff88;">Rp {total_pemasukan:,.0f}</strong>
         </div>
         <div class="stat">
-            <small>Total Pengeluaran</small>
-            <strong style="color: #ff4f4f;">Rp {total_pengeluaran:,.0f}</strong>
+            <small>Total Pengeluaran{f' (Termasuk Gaji Rp {total_gaji_karyawan:,.0f})' if total_gaji_karyawan > 0 else ''}</small>
+            <strong style="color: #ff4f4f;">Rp {total_seluruh_pengeluaran:,.0f}</strong>
         </div>
     </div>
 
+    <!-- FORM PENGATURAN USAHA & INPUT TRANSAKSI -->
     <div class="row" style="align-items: start; margin-top: 20px;">
         <div class="panel">
-            <h2>➕ Tambah Iuran Kas (Pengurus)</h2>
+            <h2>🏪 Pengaturan Nama Usaha & Modal</h2>
             <form method="post">
-                <input type="hidden" name="action" value="tambah_kas_member">
-                <label>Nama Pengurus</label>
-                <input name="name" placeholder="Nama Lengkap" required>
-                <label>Jabatan Organisasi</label>
-                <input name="position" placeholder="Contoh: Ketua / Sekretaris" required>
-                <label>Nominal Iuran (Rp)</label>
-                <input type="number" name="amount" placeholder="Contoh: 50000" required>
-                <button>Simpan Iuran Pengurus</button>
+                <input type="hidden" name="action" value="update_profil_bisnis">
+                <label>Nama Usaha</label>
+                <input name="business_name" value="{biz['business_name']}" placeholder="Contoh: Kopi Kenangan Senja" required>
+                <label>Modal Usaha (Rp)</label>
+                <input type="number" name="initial_capital" value="{int(modal_usaha)}" placeholder="Contoh: 5000000" required>
+                <button>Simpan Nama Usaha & Modal</button>
             </form>
         </div>
 
         <div class="panel">
-            <h2>➕ Tambah Kas / Pemasukan / Pengeluaran</h2>
+            <h2>➕ Catat Transaksi Bisnis</h2>
             <form method="post">
-                <input type="hidden" name="action" value="tambah_org_cash">
-                <label>Jenis Kas</label>
-                <select name="type_cash" required>
-                    <option value="Sponsorship">Pemasukan Sponsorship</option>
-                    <option value="Iuran Kegiatan">Pemasukan Iuran Kegiatan</option>
-                    <option value="Pemasukan Lain">Pemasukan Kas Lainnya</option>
-                    <option value="Pengeluaran">Pengeluaran Organisasi</option>
+                <input type="hidden" name="action" value="tambah_transaksi_bisnis">
+                <label>Jenis Transaksi</label>
+                <select name="kind" id="bizKind" onchange="toggleKaryawanField()" required>
+                    <option value="Pemasukan">Pemasukan Usaha</option>
+                    <option value="Pengeluaran">Pengeluaran Usaha</option>
+                    <option value="Gaji Karyawan">Gaji Karyawan (Opsional)</option>
                 </select>
+
+                <div id="karyawanBox" style="display:none;">
+                    <label>Nama Karyawan (Opsional)</label>
+                    <input name="employee_name" placeholder="Kosongkan jika tidak perlu / nama karyawan">
+                </div>
+
                 <label>Nominal (Rp)</label>
                 <input type="number" name="amount" placeholder="Jumlah Uang" required>
-                <label>Keterangan / Deskripsi</label>
-                <input name="description" placeholder="Contoh: Sponsor dari Toko A" required>
-                <button>Simpan Data Kas</button>
+
+                <label>Keterangan</label>
+                <input name="description" placeholder="Contoh: Penjualan harian / Beli bahan baku">
+
+                <button>Simpan Transaksi Bisnis</button>
             </form>
         </div>
     </div>
 
-    <div class="row" style="align-items: start;">
-        <div class="panel">
-            <h2>➕ Tambah Rekap Mahasiswa</h2>
-            <form method="post">
-                <input type="hidden" name="action" value="tambah_student">
-                <label>Nama Mahasiswa</label>
-                <input name="name" placeholder="Nama Lengkap" required>
-                <label>Angkatan Masuk Kuliah</label>
-                <input name="batch_year" placeholder="Contoh: 2023" required>
-                <label>Jabatan Organisasi</label>
-                <input name="position" placeholder="Contoh: Anggota / MABA" required>
-                <label>Asal Kampus</label>
-                <input name="campus" placeholder="Contoh: Universitas Ahmad Dahlan" required>
-                <button>Simpan Rekap Mahasiswa</button>
-            </form>
-        </div>
-    </div>
-
-    <div class="panel" style="margin-top: 20px;">
+    <!-- TABEL RIWAYAT BISNIS -->
+    <div class="panel" style="margin-top: 10px;">
         <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom: 15px; flex-wrap: wrap; gap: 10px;">
-            <h2 style="margin:0;">🎓 Rekap Mahasiswa per Angkatan</h2>
-            <a href="/export/students" class="btn-excel" style="margin:0;">⬇️ Download Database Mahasiswa</a>
+            <h2 style="margin:0;">📋 Riwayat Keuangan {biz['business_name']}</h2>
+            <a href="/export/bisnis" class="btn-excel" style="margin:0;">⬇️ Download Laporan Bisnis (Excel)</a>
         </div>
         <div class="table-responsive">
             <table>
-                <tr><th>Nama Mahasiswa</th><th>Angkatan</th><th>Jabatan Organisasi</th><th>Asal Kampus</th></tr>
-                {rows_students}
+                <tr>
+                    <th>Tanggal</th>
+                    <th>Jenis</th>
+                    <th>Nominal</th>
+                    <th>Karyawan (Opsional)</th>
+                    <th>Keterangan</th>
+                </tr>
+                {rows_bisnis or '<tr><td colspan="5" class="muted" style="text-align:center;">Belum ada transaksi bisnis tercatat.</td></tr>'}
             </table>
         </div>
     </div>
 
-    <div class="panel">
-        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom: 15px; flex-wrap: wrap; gap: 10px;">
-            <h2 style="margin:0;">📋 Riwayat Iuran Kas Pengurus</h2>
-            <a href="/export/kas_members" class="btn-excel" style="margin:0;">⬇️ Download Database Iuran</a>
-        </div>
-        <div class="table-responsive">
-            <table>
-                <tr><th>Tanggal</th><th>Nama</th><th>Jabatan</th><th>Nominal</th></tr>
-                {rows_kas}
-            </table>
-        </div>
-    </div>
-
-    <div class="panel">
-        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom: 15px; flex-wrap: wrap; gap: 10px;">
-            <h2 style="margin:0;">💵 Riwayat Kas Organisasi</h2>
-            <a href="/export/org_cash" class="btn-excel" style="margin:0;">⬇️ Download Database Kas</a>
-        </div>
-        <div class="table-responsive">
-            <table>
-                <tr><th>Tanggal</th><th>Jenis Kas</th><th>Nominal</th><th>Keterangan</th><th>Dicatat Oleh</th></tr>
-                {rows_cash}
-            </table>
-        </div>
-    </div>
+    <script>
+        function toggleKaryawanField() {{
+            var kind = document.getElementById('bizKind').value;
+            var box = document.getElementById('karyawanBox');
+            box.style.display = (kind === 'Gaji Karyawan') ? 'block' : 'none';
+        }}
+    </script>
     """
-    return page("Bendahara", body)
+    return page("Bisnis", body)
 
 @app.route("/profile", methods=["GET", "POST"])
 @login_required
@@ -1251,7 +1241,6 @@ def admin_add():
         <label>Role / Jabatan Sistem</label>
         <select name="role">
             <option value="member">Member (Biasa)</option>
-            <option value="bendahara">Bendahara Organisasi</option>
             <option value="admin">Admin (Full Akses)</option>
         </select>
         <button style="margin-top:20px;">Simpan Member</button>
@@ -1284,7 +1273,6 @@ def admin_edit(user_id):
         <label>Role / Jabatan Sistem</label>
         <select name="role">
             <option value="member" {'selected' if user['role']=='member' else ''}>Member (Biasa)</option>
-            <option value="bendahara" {'selected' if user['role']=='bendahara' else ''}>Bendahara Organisasi</option>
             <option value="admin" {'selected' if user['role']=='admin' else ''}>Admin (Full Akses)</option>
         </select>
         <label>Bio</label><textarea name="bio">{user['bio'] or ''}</textarea>
@@ -1302,6 +1290,8 @@ def admin_delete(user_id):
 
     db().execute("DELETE FROM transactions WHERE user_id=?", (user_id,))
     db().execute("DELETE FROM journal WHERE user_id=?", (user_id,))
+    db().execute("DELETE FROM business_transactions WHERE user_id=?", (user_id,))
+    db().execute("DELETE FROM business_profiles WHERE user_id=?", (user_id,))
     db().execute("DELETE FROM users WHERE id=?", (user_id,))
     db().commit()
     flash("Member berhasil dihapus.")
