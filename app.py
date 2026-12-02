@@ -3,6 +3,7 @@ import sqlite3
 import json
 import csv
 import io
+import random
 from functools import wraps
 from datetime import date, datetime
 from flask import Flask, g, request, redirect, url_for, session, flash, render_template_string, get_flashed_messages, send_from_directory, Response
@@ -15,9 +16,9 @@ BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 if os.environ.get("DATABASE_PATH"):
     DB_PATH = os.environ.get("DATABASE_PATH")
 elif os.path.exists("/data"):
-    DB_PATH = "/data/alzzz_baru.db" 
+    DB_PATH = "/data/alzzz_baru.db"
 else:
-    DB_PATH = os.path.join(BASE_DIR, "alzzz.db") 
+    DB_PATH = os.path.join(BASE_DIR, "alzzz.db")
 # ------------------------------------
 
 UPLOAD_DIR = os.path.join(BASE_DIR, "static_uploads")
@@ -28,6 +29,26 @@ app.secret_key = os.environ.get("ALZZZ_SECRET", "Admin1701")
 
 app.config["MAX_CONTENT_LENGTH"] = 2 * 1024 * 1024
 ALLOWED_EXTENSIONS = {"png", "jpg", "jpeg", "webp"}
+
+# --- KUMPULAN KUTIPAN TOKOH EKONOMI & INVESTOR DUNIA ---
+ECONOMIST_QUOTES = [
+    ("Jangan menabung apa yang tersisa setelah belanja, tetapi belanjakan apa yang tersisa setelah menabung.", "Warren Buffett"),
+    ("Pasar dapat tetap tidak rasional lebih lama daripada kemampuanmu untuk tetap bertahan.", "John Maynard Keynes"),
+    ("Bukan dari kemurahan hati tukang daging atau pembuat roti kita mengharapkan makan malam, melainkan dari perhatian mereka terhadap kepentingan diri sendiri.", "Adam Smith"),
+    ("Investor cerdas adalah seorang realis yang menjual kepada para optimis dan membeli dari para pesimis.", "Benjamin Graham"),
+    ("Rasa sakit ditambah refleksi sama dengan kemajuan.", "Ray Dalio"),
+    ("Tidak ada yang namanya makan siang gratis.", "Milton Friedman"),
+    ("Ketahui apa yang kamu miliki, dan ketahui mengapa kamu memilikinya.", "Peter Lynch"),
+    ("Harga adalah apa yang kamu bayar, nilai adalah apa yang kamu dapatkan.", "Warren Buffett"),
+    ("Risiko datang dari ketidaktahuan atas apa yang sedang kamu lakukan.", "Warren Buffett"),
+    ("Inflasi adalah bentuk perpajakan tanpa undang-undang.", "Milton Friedman"),
+    ("Kesuksesan investasi tidak diukur dari seberapa sering kamu benar, melainkan seberapa banyak uang yang kamu hasilkan saat benar dan seberapa sedikit kehilangan saat salah.", "George Soros"),
+    ("Waktu adalah sahabat bagi bisnis yang luar biasa, dan musuh bagi bisnis yang biasa-biasa saja.", "Warren Buffett")
+]
+
+def get_random_quote():
+    quote, author = random.choice(ECONOMIST_QUOTES)
+    return f'"{quote}" — {author}'
 
 def db():
     if "db" not in g:
@@ -59,6 +80,7 @@ def init_db():
         category TEXT NOT NULL,
         amount REAL NOT NULL,
         description TEXT,
+        evaluation TEXT,
         entry_date TEXT NOT NULL,
         FOREIGN KEY(user_id) REFERENCES users(id)
     )""")
@@ -69,11 +91,12 @@ def init_db():
         plan TEXT,
         result TEXT,
         notes TEXT,
+        evaluation TEXT,
         entry_date TEXT NOT NULL,
         FOREIGN KEY(user_id) REFERENCES users(id)
     )""")
-    
-    # --- TABEL BARU UNTUK BENDAHARA ORGANISASI ---
+
+    # --- TABEL BENDAHARA ORGANISASI ---
     conn.execute("""CREATE TABLE IF NOT EXISTS org_cash (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         type TEXT NOT NULL,
@@ -89,7 +112,6 @@ def init_db():
         amount REAL NOT NULL,
         entry_date TEXT NOT NULL
     )""")
-    # Tabel Rekap Mahasiswa per Angkatan
     conn.execute("""CREATE TABLE IF NOT EXISTS students (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         name TEXT NOT NULL,
@@ -98,10 +120,16 @@ def init_db():
         campus TEXT NOT NULL
     )""")
 
-    try:
-        conn.execute("ALTER TABLE users ADD COLUMN bio TEXT")
-    except sqlite3.OperationalError:
-        pass 
+    # Migrasi kolom otomatis untuk database lama
+    for alter_sql in [
+        "ALTER TABLE users ADD COLUMN bio TEXT",
+        "ALTER TABLE transactions ADD COLUMN evaluation TEXT",
+        "ALTER TABLE journal ADD COLUMN evaluation TEXT"
+    ]:
+        try:
+            conn.execute(alter_sql)
+        except sqlite3.OperationalError:
+            pass
 
     try:
         cursor = conn.cursor()
@@ -110,7 +138,7 @@ def init_db():
             hashed_pw = generate_password_hash("Alfian170103")
             conn.execute("INSERT INTO users (username, password_hash, role, display_name) VALUES (?, ?, ?, ?)",
                          ("AlZzz", hashed_pw, "admin", "AlZzz"))
-    except Exception as e:
+    except Exception:
         pass
 
     conn.commit()
@@ -161,34 +189,48 @@ def auto_evaluate_trading(plan, result, notes):
     notes = notes or ""
     score = 0
     feedback = []
-    if len(plan) < 10: feedback.append("Rencana trading terlalu singkat.")
-    else: score += 20
+    if len(plan) < 10:
+        feedback.append("Rencana trading terlalu singkat.")
+    else:
+        score += 20
     result_lower = result.lower()
     if "profit" in result_lower or "tp" in result_lower:
         score += 40
         feedback.append("Hasil positif, pertahankan!")
     elif "loss" in result_lower or "sl" in result_lower:
         score += 20
-        feedback.append("Kerugian, evaluasi SL-mu.")
+        feedback.append("Kerugian terjadi, evaluasi SL-mu.")
     if len(notes) > 20:
         score += 20
-        feedback.append("Catatan bagus.")
-    else: feedback.append("Catatan kurang mendalam.")
-    if score >= 60: verdict = "SANGAT BAIK: Eksekusi terukur."
-    elif score >= 30: verdict = "CUKUP BAIK: Perlu perbaikan kedisiplinan."
-    else: verdict = "PERLU PERBAIKAN: Terkesan emosional."
-    return f"{verdict} " + " ".join(feedback)
+        feedback.append("Catatan analisis cukup detail.")
+    else:
+        feedback.append("Catatan evaluasi kurang mendalam.")
+    if score >= 60:
+        verdict = "SANGAT BAIK: Eksekusi terukur."
+    elif score >= 30:
+        verdict = "CUKUP BAIK: Perlu perbaikan kedisiplinan."
+    else:
+        verdict = "PERLU PERBAIKAN: Terkesan emosional."
+    return f"{verdict} {' '.join(feedback)} 💡 {get_random_quote()}"
 
 def auto_evaluate_finance(kind, category, amount, description):
     amount = float(amount)
+    cat_lower = (category or "").lower()
     if kind == "Pengeluaran":
-        if amount > 1000000: return "🚨 WADUH! Pengeluaran sangat besar. Pastikan ini kebutuhan mendesak!"
-        elif category == "Makanan" or category == "Minuman": return "🍔 Kamu cukup sering jajan. Ingat, menabung itu penting!"
-        elif category == "Belanja": return "🛍️ Belanja lagi? Kontrol emosi dan cek keranjang belanjamu!"
-        else: return "📉 Pengeluaran tercatat. Pastikan memberi manfaat jangka panjang."
+        if amount > 1000000:
+            msg = "🚨 Pengeluaran sangat besar! Pastikan ini benar-benar kebutuhan mendesak."
+        elif "makan" in cat_lower or "minum" in cat_lower or "jajan" in cat_lower:
+            msg = "🍔 Pengeluaran konsumsi tercatat. Jaga rasio jajan agar tabungan tetap aman."
+        elif "belanja" in cat_lower or "shopping" in cat_lower:
+            msg = "🛍️ Pengeluaran belanja tercatat. Pastikan sesuai prioritas anggaran."
+        else:
+            msg = "📉 Pengeluaran tercatat. Evaluasi manfaat jangka panjangnya."
     else:
-        if amount > 5000000: return "💰 Pemasukan besar! Segera alokasikan ke tabungan atau investasi."
-        else: return "📈 Pemasukan bagus. Sisihkan minimal 10% untuk tabungan."
+        if amount > 5000000:
+            msg = "💰 Pemasukan besar! Segera alokasikan sebagian besar ke tabungan/investasi."
+        else:
+            msg = "📈 Pemasukan bagus. Sisihkan minimal 10–20% untuk dana darurat."
+    return f"{msg} 💡 {get_random_quote()}"
 
 TEMPLATE = r"""
 <!doctype html><html lang="id"><head><meta charset="utf-8">
@@ -215,7 +257,7 @@ header {
 }
 
 main {
-    position: relative; z-index: 10; max-width: 1050px; margin: 0 auto;
+    position: relative; z-index: 10; max-width: 1100px; margin: 0 auto;
     padding: 28px 16px; width: 100%;
 }
 
@@ -245,11 +287,11 @@ main {
 .menu-dropdown a:hover{background:#243454;color:var(--cyan)}
 
 h1,h2{margin-top:0}h1{font-size:25px}h2{font-size:19px;color:var(--cyan)}
-.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:14px; width: 100%;} 
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:14px; width: 100%;}
 .stat small{color:var(--muted)}.stat strong{display:block;font-size:23px;margin-top:8px}
 
 input,select,textarea,button{
-    font:inherit; border-radius:9px; padding:11px; width:100%; 
+    font:inherit; border-radius:9px; padding:11px; width:100%;
     margin:6px 0; background:#0a1020; color:var(--text); border:1px solid #344665;
     display: block;
 }
@@ -260,25 +302,33 @@ button{
 button:hover{filter:brightness(1.2)}
 
 label{display:block;color:var(--muted);margin-top:8px}
-.row{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px}
+.row{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px}
 
 .table-responsive { width: 100%; overflow-x: auto; }
-table{width:100%;border-collapse:collapse;} 
-td,th{text-align:left;padding:10px;border-bottom:1px solid var(--line);white-space:nowrap; font-size: 14px;}
-th{color:var(--cyan)}
+table{width:100%;border-collapse:collapse;}
+td,th{text-align:left;padding:10px;border-bottom:1px solid var(--line);font-size: 14px; vertical-align: top;}
+th{color:var(--cyan); white-space:nowrap;}
+.eval-cell{min-width: 260px; max-width: 360px; white-space: normal; line-height: 1.45; color: #d8f3ff; background: rgba(66, 232, 255, 0.05); border-radius: 6px;}
 
 .msg{padding:10px;background:#17334a;border-radius:8px;margin-bottom:12px; width: 100%; box-sizing: border-box;}.muted{color:var(--muted)}
 
-.avatar-container{position:relative;display:inline-block; margin: 0 auto 15px auto;}
 .avatar{width:90px;height:90px;object-fit:cover;border-radius:50%;border:3px solid var(--cyan); background: #0a1020;}
-.edit-icon{position:absolute;bottom:0;right:0;background:var(--cyan);border-radius:50%;width:28px;height:28px;display:flex;align-items:center;justify-content:center;color:#000;font-size:14px;cursor:pointer;text-decoration:none}
 
 .music-btn {background: var(--pink); color: white; border: none; padding: 5px 10px; border-radius: 20px; cursor: pointer; font-size: 12px; font-weight: bold; box-shadow: 0 0 10px var(--pink); width: auto; margin: 0;}
 
 .btn-edit { background: #f39c12; color: white; padding: 6px 10px; border-radius: 5px; text-decoration: none; font-size: 12px; display:inline-block; margin-right: 5px; width: auto;}
 .btn-delete { background: #e74c3c; color: white; padding: 6px 10px; border-radius: 5px; text-decoration: none; font-size: 12px; display:inline-block; width: auto;}
+.btn-reset { background: linear-gradient(90deg, #b71c1c, #e53935); color: white; padding: 9px 15px; border-radius: 8px; text-decoration: none; font-weight: bold; display:inline-block; width: auto; border: 1px solid #ff7961; cursor: pointer; font-size: 13px; margin: 0;}
 .btn-add { background: #00ff88; color: #000; padding: 10px 15px; border-radius: 5px; text-decoration: none; font-weight: bold; display:inline-block; width: auto; margin-bottom: 15px;}
-.btn-excel { background: #1D6F42; color: white; padding: 8px 15px; border-radius: 5px; text-decoration: none; font-weight: bold; display:inline-block; width: auto; border: none; cursor: pointer; margin-bottom: 10px;}
+.btn-excel { background: #1D6F42; color: white; padding: 9px 15px; border-radius: 8px; text-decoration: none; font-weight: bold; display:inline-block; width: auto; border: none; cursor: pointer; font-size: 13px;}
+
+.quote-box {
+    background: linear-gradient(135deg, rgba(66,232,255,0.12), rgba(255,79,216,0.12));
+    border-left: 4px solid var(--cyan);
+    padding: 16px 20px;
+    border-radius: 10px;
+    margin-bottom: 18px;
+}
 
 main.auth-main {
     display: flex; flex-direction: column; justify-content: center; align-items: center;
@@ -307,7 +357,7 @@ footer{text-align:center;color:var(--muted);padding:30px; position: relative; z-
       <a href="{{url_for('profile')}}">Profil</a>
       <a href="{{url_for('transactions')}}">Keuangan Pribadi</a>
       <a href="{{url_for('journal_page')}}">Jurnal Trading</a>
-      <a href="{{url_for('evaluation_page')}}">Evaluasi</a>
+      <a href="{{url_for('evaluation_page')}}">Evaluasi & Motivasi</a>
       
       {% if user.role in ['admin', 'bendahara'] %}
       <a href="{{url_for('bendahara_dashboard')}}" style="color:var(--cyan); font-weight:bold;">🏦 Bendahara Organisasi</a>
@@ -340,7 +390,7 @@ footer{text-align:center;color:var(--muted);padding:30px; position: relative; z-
     window.addEventListener('resize', resize); resize();
     for (let i = 0; i < 30; i++) { coins.push({ x: Math.random() * window.innerWidth, y: Math.random() * window.innerHeight, speed: 1 + Math.random() * 2, size: 20 + Math.random() * 30, opacity: 0.1 + Math.random() * 0.3 }); }
     function draw() {
-        ctx.clearRect(0, 0, width, height); time += 0.02; 
+        ctx.clearRect(0, 0, width, height); time += 0.02;
         const colors = ['rgba(66, 232, 255,', 'rgba(255, 79, 216,'];
         for(let j=0; j<2; j++) {
             ctx.beginPath(); ctx.strokeStyle = colors[j] + ' 0.3)'; ctx.lineWidth = 2;
@@ -356,7 +406,7 @@ footer{text-align:center;color:var(--muted);padding:30px; position: relative; z-
             ctx.fillStyle = gradient; ctx.fill();
         }
         coins.forEach(c => {
-            ctx.font = "bold " + c.size + "px Arial"; ctx.fillStyle = `rgba(247, 147, 26, ${c.opacity})`; 
+            ctx.font = "bold " + c.size + "px Arial"; ctx.fillStyle = `rgba(247, 147, 26, ${c.opacity})`;
             ctx.textAlign = "center"; ctx.fillText("₿", c.x, c.y);
             c.y -= c.speed; if (c.y < -50) { c.y = height + 50; c.x = Math.random() * width; }
         });
@@ -372,7 +422,7 @@ footer{text-align:center;color:var(--muted);padding:30px; position: relative; z-
     }
     function togglePlay() {
         if (!player) return;
-        if (isPlaying) { player.pauseVideo(); isPlaying = false; localStorage.setItem('musicPlaying', 'false'); document.getElementById('playBtn').innerHTML = "🎵 Play DJ"; } 
+        if (isPlaying) { player.pauseVideo(); isPlaying = false; localStorage.setItem('musicPlaying', 'false'); document.getElementById('playBtn').innerHTML = "🎵 Play DJ"; }
         else { player.playVideo(); isPlaying = true; localStorage.setItem('musicPlaying', 'true'); document.getElementById('playBtn').innerHTML = "⏸️ Pause DJ"; }
     }
     document.body.addEventListener('click', function() { if (isPlaying && player && player.getPlayerState && player.getPlayerState() !== 1) { player.playVideo(); } });
@@ -399,11 +449,14 @@ def setup():
         username = request.form.get("username", "").strip()
         display = request.form.get("display_name", "").strip() or username
         password = request.form.get("password", "")
-        if len(username) < 3 or len(password) < 12: flash("Username min 3 karakter, password min 12 karakter.")
+        if len(username) < 3 or len(password) < 12:
+            flash("Username min 3 karakter, password min 12 karakter.")
         else:
             db().execute("INSERT INTO users(username,password_hash,role,display_name) VALUES(?,?,?,?)", (username, generate_password_hash(password), "admin", display))
-            db().commit(); flash("Admin berhasil dibuat. Silakan login."); return redirect(url_for("login"))
-    
+            db().commit()
+            flash("Admin berhasil dibuat. Silakan login.")
+            return redirect(url_for("login"))
+
     body = """<div class="panel"><h1 style="text-align:center;">Pengaturan Awal</h1><p class="muted" style="text-align:center;">Buat akun admin pertama.</p>
     <form method="post"><label>Username admin</label><input name="username" required minlength="3">
     <label>Nama tampilan</label><input name="display_name">
@@ -417,10 +470,12 @@ def login():
         username = request.form.get("username", "").strip()
         user = db().execute("SELECT * FROM users WHERE username=?", (username,)).fetchone()
         if user and check_password_hash(user["password_hash"], request.form.get("password", "")):
-            session.clear(); session["user_id"] = user["id"]; session["just_logged_in"] = True
+            session.clear()
+            session["user_id"] = user["id"]
+            session["just_logged_in"] = True
             return redirect(url_for("dashboard"))
         flash("Username atau kata sandi tidak cocok.")
-    
+
     body = """<div class="panel"><h1 style="text-align:center;">LOGIN</h1>
     <form method="post"><label>Username</label><input name="username" required>
     <label>Kata sandi</label><input type="password" name="password" required>
@@ -431,18 +486,23 @@ def login():
 
 @app.route("/register", methods=["GET", "POST"])
 def register():
-    if current_user(): return redirect(url_for("dashboard"))
+    if current_user():
+        return redirect(url_for("dashboard"))
     if request.method == "POST":
         username = request.form.get("username", "").strip()
         display = request.form.get("display_name", "").strip() or username
         password = request.form.get("password", "")
-        if len(username) < 3 or len(password) < 12: flash("Username min 3 karakter, password min 12 karakter.")
+        if len(username) < 3 or len(password) < 12:
+            flash("Username min 3 karakter, password min 12 karakter.")
         else:
             try:
                 db().execute("INSERT INTO users(username,password_hash,role,display_name) VALUES(?,?,?,?)", (username, generate_password_hash(password), "member", display))
-                db().commit(); flash("Pendaftaran berhasil! Silakan login."); return redirect(url_for("login"))
-            except sqlite3.IntegrityError: flash("Username sudah digunakan.")
-                
+                db().commit()
+                flash("Pendaftaran berhasil! Silakan login.")
+                return redirect(url_for("login"))
+            except sqlite3.IntegrityError:
+                flash("Username sudah digunakan.")
+
     body = """<div class="panel"><h1 style="text-align:center;">DAFTAR AKUN</h1>
     <p class="muted" style="text-align:center; font-size:12px;">Buat akun untuk mulai mencatat keuanganmu.</p>
     <form method="post">
@@ -458,6 +518,16 @@ def logout():
     session.clear()
     return redirect(url_for("login"))
 
+# ================= RESET SALDO (UNTUK SEMUA MEMBER) =================
+@app.route("/reset-balance", methods=["POST"])
+@login_required
+def reset_balance():
+    user = current_user()
+    db().execute("DELETE FROM transactions WHERE user_id=?", (user["id"],))
+    db().commit()
+    flash("✅ Saldo dan riwayat transaksi pribadimu berhasil di-reset ke Rp 0!")
+    return redirect(request.referrer or url_for("dashboard"))
+
 @app.route("/dashboard")
 @login_required
 def dashboard():
@@ -468,7 +538,7 @@ def dashboard():
     current_balance = 0
     total_income = 0
     total_expense = 0
-    
+
     if not txs:
         chart_labels = ['Belum Ada Data']
         chart_data = [0]
@@ -482,13 +552,26 @@ def dashboard():
                 total_expense += t["amount"]
             chart_labels.append(t["entry_date"])
             chart_data.append(current_balance)
-            
+
     chart_labels_json = json.dumps(chart_labels)
     chart_data_json = json.dumps(chart_data)
+    quote_today, author_today = random.choice(ECONOMIST_QUOTES)
 
     body = f"""
-    <h1>Dashboard Pribadi</h1>
-    <p class="muted" style="margin-bottom: 20px;">Selamat datang kembali, <strong>{user['display_name']}</strong>!</p>
+    <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:10px;">
+        <div>
+            <h1 style="margin-bottom:4px;">Dashboard Pribadi</h1>
+            <p class="muted" style="margin:0;">Selamat datang kembali, <strong>{user['display_name']}</strong> ({user['role'].upper()})!</p>
+        </div>
+        <form method="post" action="{url_for('reset_balance')}" style="width:auto; margin:0;" onsubmit="return confirm('Yakin ingin mereset saldo menjadi Rp 0? Semua riwayat transaksi pribadimu akan dihapus, tetapi akunmu tetap aman.')">
+            <button type="submit" class="btn-reset">🔄 Reset Saldo ke Rp 0</button>
+        </form>
+    </div>
+
+    <div class="quote-box">
+        <div style="font-size:14px; font-style:italic; color:#eaf3ff;">"{quote_today}"</div>
+        <div style="font-size:12px; color:var(--cyan); margin-top:6px; font-weight:bold;">— {author_today}</div>
+    </div>
 
     <div class="grid">
         <div class="stat">
@@ -508,7 +591,7 @@ def dashboard():
     <div class="panel" style="margin-top: 20px;">
         <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom: 15px;">
             <h2 style="margin:0;">Grafik Saldo</h2>
-            <span style="color:var(--cyan); font-size:12px; border:1px solid var(--cyan); padding:4px 8px; border-radius:20px;">1D</span>
+            <a href="{url_for('evaluation_page')}" style="color:var(--cyan); font-size:12px; border:1px solid var(--cyan); padding:5px 12px; border-radius:20px; text-decoration:none;">📊 Lihat Evaluasi Lengkap</a>
         </div>
         <div style="width: 100%; height: 250px;">
             <canvas id="financeChart"></canvas>
@@ -568,17 +651,51 @@ def transactions():
         category = request.form.get("category")
         amount = request.form.get("amount", 0)
         description = request.form.get("description", "")
-        advice = auto_evaluate_finance(kind, category, amount, description)
-        
-        db().execute("INSERT INTO transactions (user_id, kind, category, amount, description, entry_date) VALUES (?, ?, ?, ?, ?, ?)", (session["user_id"], kind, category, amount, description + " | " + advice, date.today().isoformat()))
-        db().commit(); flash("Transaksi berhasil dicatat!"); return redirect(url_for("transactions"))
+        eval_text = auto_evaluate_finance(kind, category, amount, description)
 
-    # Filter Berdasarkan Bulan
+        db().execute(
+            "INSERT INTO transactions (user_id, kind, category, amount, description, evaluation, entry_date) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (session["user_id"], kind, category, amount, description, eval_text, date.today().isoformat())
+        )
+        db().commit()
+        flash("Transaksi berhasil dicatat beserta evaluasi otomatis!")
+        return redirect(url_for("transactions"))
+
     selected_month = request.args.get("month", date.today().strftime("%Y-%m"))
-    txs = db().execute("SELECT * FROM transactions WHERE user_id=? AND entry_date LIKE ? ORDER BY id DESC", (session["user_id"], f"{selected_month}%")).fetchall()
-    rows = "".join([f"<tr><td>{t['entry_date']}</td><td>{t['kind']}</td><td>{t['category']}</td><td>Rp {t['amount']:,.0f}</td><td>{t['description']}</td></tr>" for t in txs])
-    
-    body = f"""<div class="panel"><h2>Catatan Keuangan Pribadi</h2>
+    txs = db().execute(
+        "SELECT * FROM transactions WHERE user_id=? AND entry_date LIKE ? ORDER BY id DESC",
+        (session["user_id"], f"{selected_month}%")
+    ).fetchall()
+
+    rows = ""
+    for t in txs:
+        # Kompatibilitas data lama jika kolom evaluation belum terisi
+        desc_display = t['description'] or "-"
+        eval_display = t['evaluation']
+        if not eval_display and " | " in desc_display:
+            parts = desc_display.split(" | ", 1)
+            desc_display, eval_display = parts[0], parts[1]
+        elif not eval_display:
+            eval_display = auto_evaluate_finance(t['kind'], t['category'], t['amount'], desc_display)
+
+        color_kind = "#00ff88" if t['kind'] == "Pemasukan" else "#ff4f4f"
+        rows += f"""<tr>
+            <td style="white-space:nowrap;">{t['entry_date']}</td>
+            <td style="color:{color_kind}; font-weight:bold; white-space:nowrap;">{t['kind']}</td>
+            <td style="white-space:nowrap;">{t['category']}</td>
+            <td style="white-space:nowrap;">Rp {t['amount']:,.0f}</td>
+            <td style="min-width:140px;">{desc_display}</td>
+            <td class="eval-cell">{eval_display}</td>
+        </tr>"""
+
+    body = f"""<div class="panel">
+    <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:15px;">
+        <h2 style="margin:0;">Catatan Keuangan Pribadi</h2>
+        <form method="post" action="{url_for('reset_balance')}" style="width:auto; margin:0;" onsubmit="return confirm('Reset semua transaksi dan kembalikan saldo ke Rp 0?')">
+            <button type="submit" class="btn-reset">🔄 Reset Saldo</button>
+        </form>
+    </div>
+
     <div class="row" style="align-items: end;">
         <div>
             <label>Filter Rekap Bulan:</label>
@@ -588,7 +705,7 @@ def transactions():
             <a href="/export/transactions?month={selected_month}" class="btn-excel">⬇️ Download Rekap Bulan Ini (Excel)</a>
         </div>
     </div>
-    
+
     <hr style="border-color: var(--line); margin: 20px 0;">
 
     <h2>Tambah Transaksi Baru</h2>
@@ -599,8 +716,19 @@ def transactions():
         <input name="description" placeholder="Keterangan">
         <button>Tambah</button>
     </form>
+
     <div class="table-responsive" style="margin-top:20px;">
-        <table><tr><th>Tanggal</th><th>Jenis</th><th>Kategori</th><th>Jumlah</th><th>Keterangan</th></tr>{rows}</table>
+        <table>
+            <tr>
+                <th>Tanggal</th>
+                <th>Jenis</th>
+                <th>Kategori</th>
+                <th>Jumlah</th>
+                <th>Keterangan</th>
+                <th>Evaluasi Otomatis & Motivasi</th>
+            </tr>
+            {rows or '<tr><td colspan="6" class="muted" style="text-align:center;">Belum ada transaksi di bulan ini.</td></tr>'}
+        </table>
     </div>
     </div>"""
     return page("Keuangan", body)
@@ -613,15 +741,40 @@ def journal_page():
         plan = request.form.get("plan")
         result = request.form.get("result")
         notes = request.form.get("notes")
-        advice = auto_evaluate_trading(plan, result, notes)
-        
-        db().execute("INSERT INTO journal (user_id, symbol, plan, result, notes, entry_date) VALUES (?, ?, ?, ?, ?, ?)", (session["user_id"], symbol, plan, result, notes + " | " + advice, date.today().isoformat()))
-        db().commit(); flash("Jurnal trading berhasil ditambahkan!"); return redirect(url_for("journal_page"))
+        eval_text = auto_evaluate_trading(plan, result, notes)
 
-    # Filter Berdasarkan Bulan
+        db().execute(
+            "INSERT INTO journal (user_id, symbol, plan, result, notes, evaluation, entry_date) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (session["user_id"], symbol, plan, result, notes, eval_text, date.today().isoformat())
+        )
+        db().commit()
+        flash("Jurnal trading berhasil ditambahkan beserta evaluasi!")
+        return redirect(url_for("journal_page"))
+
     selected_month = request.args.get("month", date.today().strftime("%Y-%m"))
-    js = db().execute("SELECT * FROM journal WHERE user_id=? AND entry_date LIKE ? ORDER BY id DESC", (session["user_id"], f"{selected_month}%")).fetchall()
-    rows = "".join([f"<tr><td>{j['entry_date']}</td><td>{j['symbol']}</td><td>{j['plan']}</td><td>{j['result']}</td></tr>" for j in js])
+    js = db().execute(
+        "SELECT * FROM journal WHERE user_id=? AND entry_date LIKE ? ORDER BY id DESC",
+        (session["user_id"], f"{selected_month}%")
+    ).fetchall()
+
+    rows = ""
+    for j in js:
+        notes_display = j['notes'] or "-"
+        eval_display = j['evaluation']
+        if not eval_display and " | " in notes_display:
+            parts = notes_display.split(" | ", 1)
+            notes_display, eval_display = parts[0], parts[1]
+        elif not eval_display:
+            eval_display = auto_evaluate_trading(j['plan'], j['result'], notes_display)
+
+        rows += f"""<tr>
+            <td style="white-space:nowrap;">{j['entry_date']}</td>
+            <td style="font-weight:bold; color:var(--cyan); white-space:nowrap;">{j['symbol']}</td>
+            <td style="min-width:140px;">{j['plan']}</td>
+            <td style="white-space:nowrap;">{j['result']}</td>
+            <td style="min-width:140px;">{notes_display}</td>
+            <td class="eval-cell">{eval_display}</td>
+        </tr>"""
 
     body = f"""<div class="panel"><h2>Jurnal Trading</h2>
     <div class="row" style="align-items: end;">
@@ -633,7 +786,7 @@ def journal_page():
             <a href="/export/journal?month={selected_month}" class="btn-excel">⬇️ Download Rekap Bulan Ini (Excel)</a>
         </div>
     </div>
-    
+
     <hr style="border-color: var(--line); margin: 20px 0;">
 
     <h2>Tambah Jurnal Baru</h2>
@@ -645,10 +798,111 @@ def journal_page():
         <button>Simpan</button>
     </form>
     <div class="table-responsive" style="margin-top:20px;">
-        <table><tr><th>Tanggal</th><th>Pair</th><th>Plan</th><th>Hasil</th></tr>{rows}</table>
+        <table>
+            <tr>
+                <th>Tanggal</th>
+                <th>Pair</th>
+                <th>Plan</th>
+                <th>Hasil</th>
+                <th>Catatan</th>
+                <th>Evaluasi Otomatis & Motivasi</th>
+            </tr>
+            {rows or '<tr><td colspan="6" class="muted" style="text-align:center;">Belum ada jurnal trading di bulan ini.</td></tr>'}
+        </table>
     </div>
     </div>"""
     return page("Trading", body)
+
+# ================= HALAMAN EVALUASI TERPISAH =================
+@app.route("/evaluation")
+@login_required
+def evaluation_page():
+    user = current_user()
+    txs = db().execute("SELECT * FROM transactions WHERE user_id=? ORDER BY id DESC", (user["id"],)).fetchall()
+    js = db().execute("SELECT * FROM journal WHERE user_id=? ORDER BY id DESC", (user["id"],)).fetchall()
+
+    total_income = sum(t["amount"] for t in txs if t["kind"] == "Pemasukan")
+    total_expense = sum(t["amount"] for t in txs if t["kind"] == "Pengeluaran")
+    saldo = total_income - total_expense
+
+    if total_income == 0 and total_expense == 0:
+        finance_summary = "Belum ada aktivitas keuangan tercatat. Mulai catat pemasukan dan pengeluaranmu agar sistem bisa menganalisis kesehatan finansialmu."
+    elif saldo < 0:
+        finance_summary = f"⚠️ Peringatan Defisit: Pengeluaranmu (Rp {total_expense:,.0f}) lebih besar dari pemasukan (Rp {total_income:,.0f}). Segera pangkas pengeluaran non-primer!"
+    elif total_income > 0 and (saldo / total_income) >= 0.3:
+        saving_rate = (saldo / total_income) * 100
+        finance_summary = f"🌟 Kesehatan Finansial Sangat Baik: Kamu berhasil mempertahankan rasio tabungan sebesar {saving_rate:.1f}% dari total pemasukan."
+    else:
+        finance_summary = "⚖️ Keuangan Cukup Stabil: Pemasukan masih menutup pengeluaran, namun tingkatkan porsi tabungan minimal 20% setiap bulan."
+
+    total_trades = len(js)
+    wins = sum(1 for j in js if j["result"] and ("profit" in j["result"].lower() or "tp" in j["result"].lower()))
+    win_rate = (wins / total_trades * 100) if total_trades > 0 else 0
+
+    quote, author = random.choice(ECONOMIST_QUOTES)
+
+    tx_eval_rows = ""
+    for t in txs[:8]:
+        eval_text = t["evaluation"] or auto_evaluate_finance(t["kind"], t["category"], t["amount"], t["description"])
+        tx_eval_rows += f"""<tr>
+            <td style="white-space:nowrap;">{t['entry_date']}</td>
+            <td style="white-space:nowrap;">{t['kind']} ({t['category']})</td>
+            <td style="white-space:nowrap;">Rp {t['amount']:,.0f}</td>
+            <td class="eval-cell">{eval_text}</td>
+        </tr>"""
+
+    tr_eval_rows = ""
+    for j in js[:8]:
+        eval_text = j["evaluation"] or auto_evaluate_trading(j["plan"], j["result"], j["notes"])
+        tr_eval_rows += f"""<tr>
+            <td style="white-space:nowrap;">{j['entry_date']}</td>
+            <td style="white-space:nowrap; color:var(--cyan); font-weight:bold;">{j['symbol']}</td>
+            <td style="white-space:nowrap;">{j['result'] or '-'}</td>
+            <td class="eval-cell">{eval_text}</td>
+        </tr>"""
+
+    body = f"""
+    <h1>📊 Evaluasi Otomatis & Motivasi Ekonomi</h1>
+    <p class="muted">Ringkasan evaluasi terpisah dari saldo agar kamu fokus menganalisis kebiasaan finansial & trading.</p>
+
+    <div class="quote-box">
+        <div style="font-size:15px; font-style:italic; color:#eaf3ff;">"{quote}"</div>
+        <div style="font-size:13px; color:var(--cyan); margin-top:8px; font-weight:bold;">— {author}</div>
+    </div>
+
+    <div class="grid">
+        <div class="panel">
+            <h2>💰 Evaluasi Keuangan Pribadi</h2>
+            <p style="line-height:1.6;">{finance_summary}</p>
+        </div>
+        <div class="panel">
+            <h2>📈 Evaluasi Performa Trading</h2>
+            <p style="line-height:1.6;">Total Trade: <strong>{total_trades}</strong> • Win Rate: <strong style="color:#00ff88;">{win_rate:.1f}%</strong><br>
+            {"Pertahankan konsistensi rencana trading dan manajemen risiko." if win_rate >= 50 else "Fokus perketat aturan Stop Loss dan hindari entry impulsif."}</p>
+        </div>
+    </div>
+
+    <div class="panel">
+        <h2>🧾 Riwayat Evaluasi Transaksi Terbaru</h2>
+        <div class="table-responsive">
+            <table>
+                <tr><th>Tanggal</th><th>Transaksi</th><th>Nominal</th><th>Evaluasi & Kutipan Tokoh Ekonomi</th></tr>
+                {tx_eval_rows or '<tr><td colspan="4" class="muted" style="text-align:center;">Belum ada data transaksi.</td></tr>'}
+            </table>
+        </div>
+    </div>
+
+    <div class="panel">
+        <h2>🎯 Riwayat Evaluasi Jurnal Trading Terbaru</h2>
+        <div class="table-responsive">
+            <table>
+                <tr><th>Tanggal</th><th>Pair</th><th>Hasil</th><th>Evaluasi & Kutipan Tokoh Ekonomi</th></tr>
+                {tr_eval_rows or '<tr><td colspan="4" class="muted" style="text-align:center;">Belum ada data jurnal trading.</td></tr>'}
+            </table>
+        </div>
+    </div>
+    """
+    return page("Evaluasi", body)
 
 # ================= ROUTES EXPORT EXCEL (CSV) =================
 @app.route('/export/transactions')
@@ -657,11 +911,11 @@ def export_transactions():
     selected_month = request.args.get("month", date.today().strftime("%Y-%m"))
     si = io.StringIO()
     cw = csv.writer(si)
-    cw.writerow(['Tanggal', 'Jenis', 'Kategori', 'Jumlah', 'Keterangan'])
+    cw.writerow(['Tanggal', 'Jenis', 'Kategori', 'Jumlah', 'Keterangan', 'Evaluasi Otomatis'])
     txs = db().execute("SELECT * FROM transactions WHERE user_id=? AND entry_date LIKE ? ORDER BY entry_date ASC", (session["user_id"], f"{selected_month}%")).fetchall()
     for t in txs:
-        cw.writerow([t['entry_date'], t['kind'], t['category'], t['amount'], t['description']])
-    
+        cw.writerow([t['entry_date'], t['kind'], t['category'], t['amount'], t['description'], t['evaluation'] or ''])
+
     filename = f"Laporan_Keuangan_{selected_month}.csv"
     return Response(si.getvalue(), mimetype="text/csv", headers={"Content-Disposition": f"attachment;filename={filename}"})
 
@@ -671,11 +925,11 @@ def export_journal():
     selected_month = request.args.get("month", date.today().strftime("%Y-%m"))
     si = io.StringIO()
     cw = csv.writer(si)
-    cw.writerow(['Tanggal', 'Pair', 'Rencana', 'Hasil', 'Catatan'])
+    cw.writerow(['Tanggal', 'Pair', 'Rencana', 'Hasil', 'Catatan', 'Evaluasi Otomatis'])
     js = db().execute("SELECT * FROM journal WHERE user_id=? AND entry_date LIKE ? ORDER BY entry_date ASC", (session["user_id"], f"{selected_month}%")).fetchall()
     for j in js:
-        cw.writerow([j['entry_date'], j['symbol'], j['plan'], j['result'], j['notes']])
-    
+        cw.writerow([j['entry_date'], j['symbol'], j['plan'], j['result'], j['notes'], j['evaluation'] or ''])
+
     filename = f"Jurnal_Trading_{selected_month}.csv"
     return Response(si.getvalue(), mimetype="text/csv", headers={"Content-Disposition": f"attachment;filename={filename}"})
 
@@ -688,7 +942,6 @@ def export_kas_members():
     kas = db().execute("SELECT * FROM kas_members ORDER BY id ASC").fetchall()
     for k in kas:
         cw.writerow([k['entry_date'], k['name'], k['position'], k['amount']])
-    
     return Response(si.getvalue(), mimetype="text/csv", headers={"Content-Disposition": "attachment;filename=Database_Iuran_Kas_Pengurus.csv"})
 
 @app.route('/export/org_cash')
@@ -700,7 +953,6 @@ def export_org_cash():
     cash = db().execute("SELECT * FROM org_cash ORDER BY id ASC").fetchall()
     for c in cash:
         cw.writerow([c['entry_date'], c['type'], c['amount'], c['description'], c['recorded_by']])
-    
     return Response(si.getvalue(), mimetype="text/csv", headers={"Content-Disposition": "attachment;filename=Database_Kas_Organisasi.csv"})
 
 @app.route('/export/students')
@@ -712,20 +964,17 @@ def export_students():
     students = db().execute("SELECT * FROM students ORDER BY batch_year ASC, name ASC").fetchall()
     for s in students:
         cw.writerow([s['name'], s['batch_year'], s['position'], s['campus']])
-    
     return Response(si.getvalue(), mimetype="text/csv", headers={"Content-Disposition": "attachment;filename=Rekap_Mahasiswa_Per_Angkatan.csv"})
-
 
 # ================= BENDAHARA DASHBOARD =================
 @app.route("/bendahara", methods=["GET", "POST"])
 @bendahara_required
 def bendahara_dashboard():
     user = current_user()
-    
+
     if request.method == "POST":
         action = request.form.get("action")
-        
-        # Tambah Iuran Kas (Khusus Pengurus)
+
         if action == "tambah_kas_member":
             name = request.form.get("name")
             position = request.form.get("position")
@@ -734,8 +983,7 @@ def bendahara_dashboard():
                          (name, position, amount, date.today().isoformat()))
             db().commit()
             flash("Iuran Kas Pengurus berhasil ditambahkan!")
-            
-        # Tambah Kas Organisasi Umum
+
         elif action == "tambah_org_cash":
             type_cash = request.form.get("type_cash")
             amount = request.form.get("amount")
@@ -745,7 +993,6 @@ def bendahara_dashboard():
             db().commit()
             flash("Data Kas Organisasi berhasil ditambahkan!")
 
-        # Tambah Mahasiswa (Rekap Angkatan)
         elif action == "tambah_student":
             name = request.form.get("name")
             batch_year = request.form.get("batch_year")
@@ -755,19 +1002,17 @@ def bendahara_dashboard():
                          (name, batch_year, position, campus))
             db().commit()
             flash("Data Mahasiswa berhasil ditambahkan ke Rekap!")
-            
+
         return redirect(url_for("bendahara_dashboard"))
-        
-    # Hitung Total
+
     total_kas = db().execute("SELECT COALESCE(SUM(amount), 0) FROM kas_members").fetchone()[0]
     total_sponsor = db().execute("SELECT COALESCE(SUM(amount), 0) FROM org_cash WHERE type='Sponsorship'").fetchone()[0]
     total_kegiatan = db().execute("SELECT COALESCE(SUM(amount), 0) FROM org_cash WHERE type='Iuran Kegiatan'").fetchone()[0]
     total_pengeluaran = db().execute("SELECT COALESCE(SUM(amount), 0) FROM org_cash WHERE type='Pengeluaran'").fetchone()[0]
     total_pemasukan_lain = db().execute("SELECT COALESCE(SUM(amount), 0) FROM org_cash WHERE type='Pemasukan Lain'").fetchone()[0]
-    
+
     saldo_kas_organisasi = total_kas + total_sponsor + total_kegiatan + total_pemasukan_lain - total_pengeluaran
 
-    # Ambil Data untuk Tabel
     kas_members = db().execute("SELECT * FROM kas_members ORDER BY id DESC LIMIT 10").fetchall()
     org_cash = db().execute("SELECT * FROM org_cash ORDER BY id DESC LIMIT 10").fetchall()
     students = db().execute("SELECT * FROM students ORDER BY batch_year ASC, name ASC").fetchall()
@@ -780,7 +1025,6 @@ def bendahara_dashboard():
     <h1>🏦 Dashboard Bendahara Organisasi</h1>
     <p class="muted" style="margin-bottom: 20px;">Selamat bertugas, <strong>{user['display_name']}</strong>!</p>
 
-    <!-- Ringkasan Saldo -->
     <div class="grid">
         <div class="stat">
             <small>Saldo Kas Organisasi (Bersih)</small>
@@ -800,9 +1044,7 @@ def bendahara_dashboard():
         </div>
     </div>
 
-    <!-- FORM INPUT -->
     <div class="row" style="align-items: start; margin-top: 20px;">
-        <!-- Form Iuran Kas (Khusus Pengurus) -->
         <div class="panel">
             <h2>➕ Tambah Iuran Kas (Pengurus)</h2>
             <form method="post">
@@ -817,7 +1059,6 @@ def bendahara_dashboard():
             </form>
         </div>
 
-        <!-- Form Kas Organisasi Umum -->
         <div class="panel">
             <h2>➕ Tambah Kas / Pemasukan / Pengeluaran</h2>
             <form method="post">
@@ -839,7 +1080,6 @@ def bendahara_dashboard():
     </div>
 
     <div class="row" style="align-items: start;">
-        <!-- Form Rekap Mahasiswa per Angkatan -->
         <div class="panel">
             <h2>➕ Tambah Rekap Mahasiswa</h2>
             <form method="post">
@@ -851,13 +1091,12 @@ def bendahara_dashboard():
                 <label>Jabatan Organisasi</label>
                 <input name="position" placeholder="Contoh: Anggota / MABA" required>
                 <label>Asal Kampus</label>
-                <input name="campus" placeholder="Contoh: Universitas Indonesia" required>
+                <input name="campus" placeholder="Contoh: Universitas Ahmad Dahlan" required>
                 <button>Simpan Rekap Mahasiswa</button>
             </form>
         </div>
     </div>
 
-    <!-- TABEL DATA & EXPORT -->
     <div class="panel" style="margin-top: 20px;">
         <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom: 15px; flex-wrap: wrap; gap: 10px;">
             <h2 style="margin:0;">🎓 Rekap Mahasiswa per Angkatan</h2>
@@ -899,14 +1138,6 @@ def bendahara_dashboard():
     """
     return page("Bendahara", body)
 
-
-# --- ROUTE ADMIN LAMA (TETAP ADA) ---
-@app.route("/evaluation")
-@login_required
-def evaluation_page():
-    body = """<div class="panel"><h2>Evaluasi Otomatis</h2><p class="muted">Sistem telah memberikan evaluasi otomatis ke dalam catatan Anda di halaman Keuangan dan Trading.</p></div>"""
-    return page("Evaluasi", body)
-
 @app.route("/profile", methods=["GET", "POST"])
 @login_required
 def profile():
@@ -915,7 +1146,7 @@ def profile():
         display = request.form.get("display_name")
         bio = request.form.get("bio")
         photo = user["photo"]
-        
+
         file = request.files.get("photo")
         if file and file.filename:
             filename = secure_filename(file.filename)
@@ -923,14 +1154,14 @@ def profile():
             filepath = os.path.join(UPLOAD_DIR, filename)
             file.save(filepath)
             photo = filename
-            
+
         db().execute("UPDATE users SET display_name=?, bio=?, photo=? WHERE id=?", (display, bio, photo, user["id"]))
         db().commit()
         flash("Profil berhasil diperbarui!")
         return redirect(url_for("profile"))
-        
+
     photo_url = url_for('uploaded_file', filename=user['photo']) if user['photo'] else 'https://ui-avatars.com/api/?name=' + user['display_name'] + '&background=42e8ff&color=000'
-        
+
     body = f"""<div class="panel" style="max-width:400px; margin: 0 auto;">
     <h2>Profil Pengguna</h2>
     <form method="post" enctype="multipart/form-data">
@@ -949,21 +1180,21 @@ def profile():
 @admin_required
 def admin_page():
     users = db().execute("""
-        SELECT u.*, 
+        SELECT u.*,
                (SELECT COALESCE(SUM(amount), 0) FROM transactions WHERE user_id = u.id AND kind = 'Pemasukan') as total_income,
                (SELECT COALESCE(SUM(amount), 0) FROM transactions WHERE user_id = u.id AND kind = 'Pengeluaran') as total_expense
         FROM users u ORDER BY u.id ASC
     """).fetchall()
-    
+
     rows = ""
     for u in users:
         income_fmt = f"Rp {u['total_income']:,.0f}"
         expense_fmt = f"Rp {u['total_expense']:,.0f}"
-        
+
         actions = f"""<a href="{url_for('admin_edit', user_id=u['id'])}" class="btn-edit">Edit</a>"""
         if u['id'] != current_user()['id']:
             actions += f"""<a href="{url_for('admin_delete', user_id=u['id'])}" class="btn-delete" onclick="return confirm('Yakin ingin menghapus member ini?')">Hapus</a>"""
-            
+
         rows += f"""
         <tr>
             <td>{u['id']}</td>
@@ -998,15 +1229,19 @@ def admin_add():
         display = request.form.get("display_name", "").strip() or username
         password = request.form.get("password", "")
         role = request.form.get("role", "member")
-        
-        if len(username) < 3 or len(password) < 12: flash("Username min 3 karakter, password min 12 karakter.")
+
+        if len(username) < 3 or len(password) < 12:
+            flash("Username min 3 karakter, password min 12 karakter.")
         else:
             try:
-                db().execute("INSERT INTO users(username,password_hash,role,display_name) VALUES(?,?,?,?)", 
+                db().execute("INSERT INTO users(username,password_hash,role,display_name) VALUES(?,?,?,?)",
                              (username, generate_password_hash(password), role, display))
-                db().commit(); flash("Member berhasil ditambahkan!"); return redirect(url_for("admin_page"))
-            except sqlite3.IntegrityError: flash("Username sudah digunakan.")
-                
+                db().commit()
+                flash("Member berhasil ditambahkan!")
+                return redirect(url_for("admin_page"))
+            except sqlite3.IntegrityError:
+                flash("Username sudah digunakan.")
+
     body = """<div class="panel" style="max-width:400px; margin: 0 auto;">
     <h2>Tambah Member Baru</h2>
     <form method="post">
@@ -1028,16 +1263,20 @@ def admin_add():
 @admin_required
 def admin_edit(user_id):
     user = db().execute("SELECT * FROM users WHERE id=?", (user_id,)).fetchone()
-    if not user: flash("User tidak ditemukan."); return redirect(url_for("admin_page"))
-        
+    if not user:
+        flash("User tidak ditemukan.")
+        return redirect(url_for("admin_page"))
+
     if request.method == "POST":
         display = request.form.get("display_name")
         role = request.form.get("role")
         bio = request.form.get("bio", "")
-        
+
         db().execute("UPDATE users SET display_name=?, role=?, bio=? WHERE id=?", (display, role, bio, user_id))
-        db().commit(); flash("Data member berhasil diperbarui!"); return redirect(url_for("admin_page"))
-        
+        db().commit()
+        flash("Data member berhasil diperbarui!")
+        return redirect(url_for("admin_page"))
+
     body = f"""<div class="panel" style="max-width:400px; margin: 0 auto;">
     <h2>Edit Member: {user['username']}</h2>
     <form method="post">
@@ -1057,12 +1296,16 @@ def admin_edit(user_id):
 @app.route("/admin/delete/<int:user_id>")
 @admin_required
 def admin_delete(user_id):
-    if user_id == current_user()['id']: flash("Anda tidak bisa menghapus akun Anda sendiri!"); return redirect(url_for("admin_page"))
-        
+    if user_id == current_user()['id']:
+        flash("Anda tidak bisa menghapus akun Anda sendiri!")
+        return redirect(url_for("admin_page"))
+
     db().execute("DELETE FROM transactions WHERE user_id=?", (user_id,))
     db().execute("DELETE FROM journal WHERE user_id=?", (user_id,))
     db().execute("DELETE FROM users WHERE id=?", (user_id,))
-    db().commit(); flash("Member berhasil dihapus."); return redirect(url_for("admin_page"))
+    db().commit()
+    flash("Member berhasil dihapus.")
+    return redirect(url_for("admin_page"))
 
 @app.route('/uploads/<filename>')
 def uploaded_file(filename):
